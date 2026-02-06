@@ -16,7 +16,11 @@ This tool has 100-1000x overhead. Use only for:
 
 The `mov_replace` tool intercepts all MOV (move) instructions in a CUDA kernel and replaces them with calls to a custom device function that performs the equivalent operation. This demonstrates several advanced capabilities of NVBit: removing original instructions, reading and writing registers directly, handling different operand types (immediate values, registers, uniform registers), and preserving the original semantics of an instruction.
 
+`mov_replace` 工具会拦截 CUDA kernel 中所有 MOV（move）instructions，并将其替换为对自定义 device function 的调用以执行等价操作。这个示例展示了 NVBit 的多项高级能力：移除原始 instruction、直接读写 register、处理不同 operand 类型（immediate value、register、uniform register），以及保持 instruction 的原始语义。
+
 While this specific example simply replicates the MOV functionality, the same approach can be extended to add logging/profiling to specific instructions, implement custom versions of operations for debugging, simulate architectural features not present in hardware, or test alternative implementations of operations.
+
+虽然此示例只是复现 MOV 功能，但同样的方法可以扩展到：为特定 instructions 添加 logging/profiling、为 debugging 实现自定义操作版本、模拟硬件中不存在的架构特性，或测试操作的替代实现。
 
 ## Code Structure
 
@@ -110,6 +114,8 @@ void instrument_function_if_needed(CUcontext ctx, CUfunction func) {
 
 The key steps in this function: identify MOV instructions (look for instructions with opcodes starting with "MOV"), analyze operands (MOV instructions have two operands—the first destination is always a register, the second source can be a register, uniform register, immediate value, or constant bank), insert replacement call (insert a call to our custom `mov_replace` function), pass arguments (the instruction's predicate to handle conditional execution, the destination register number, the source either a register number or immediate value, and a flag indicating the source type), and remove original instruction (the critical `nvbit_remove_orig(instr)` call removes the original MOV instruction).
 
+该函数的关键步骤包括：识别 MOV instructions（匹配 opcode 以 "MOV" 开头的指令）、分析 operands（MOV 有两个 operand，第一个目标始终是 register，第二个源可以是 register、uniform register、immediate value 或 constant bank）、插入替换调用（插入对自定义 `mov_replace` 函数的调用）、传递参数（包括 predicate、目标 register 编号、源值或源 register 编号、以及表示源类型的标志），最后移除原始 instruction（关键的 `nvbit_remove_orig(instr)` 会删除原始 MOV 指令）。
+
 ### 2. CUDA Event Callback
 
 ```cpp
@@ -131,6 +137,8 @@ void nvbit_at_cuda_event(CUcontext ctx, int is_exit, nvbit_api_cuda_t cbid,
 ```
 
 This callback is simpler than in other tools: we intercept kernel launches, instrument the function if needed, enable our instrumented version, and don't need to maintain counters or print results.
+
+这个 callback 相比其他工具更简单：拦截 kernel launch、按需对函数做 instrumentation、启用 instrumented 版本，并且不需要维护 counter 或打印统计结果。
 
 ## How It Works: Device Side (inject_funcs.cu)
 
@@ -165,9 +173,13 @@ extern "C" __device__ __noinline__ void mov_replace(int pred, int reg_dst_num,
 
 Key aspects of this function: skip execution if the instruction's predicate is false (predicate handling), read register value with `nvbit_read_reg` and write to destination for register-to-register move, use `nvbit_read_ureg` for uniform register handling, write immediate value directly to the destination register (immediate value handling), and use NVBit-provided intrinsics `nvbit_read_reg`, `nvbit_read_ureg`, and `nvbit_write_reg` that allow direct manipulation of GPU registers (register access intrinsics).
 
+该函数的关键点包括：当 instruction 的 predicate 为 false 时跳过执行（predicate handling）；对于 register-to-register move，使用 `nvbit_read_reg` 读取源寄存器并写入目标；对于 uniform register 使用 `nvbit_read_ureg`；对于 immediate value 直接写入目标寄存器；并通过 NVBit 提供的 intrinsics `nvbit_read_reg`、`nvbit_read_ureg`、`nvbit_write_reg` 来直接操作 GPU registers（register access intrinsics）。
+
 ## Register Access Intrinsics
 
 NVBit provides special intrinsics for direct register access that are essential for instruction replacement: `nvbit_read_reg(reg_num)` (reads the value of a vector register), `nvbit_read_ureg(reg_num)` (reads the value of a uniform register), and `nvbit_write_reg(reg_num, value)` (writes a value to a register). These intrinsics are implemented by the NVBit framework and allow our custom function to behave like a real GPU instruction.
+
+NVBit 提供了对 direct register access 至关重要的专用 intrinsics：`nvbit_read_reg(reg_num)`（读取 vector register 的值）、`nvbit_read_ureg(reg_num)`（读取 uniform register 的值）、`nvbit_write_reg(reg_num, value)`（向 register 写值）。这些 intrinsics 由 NVBit framework 实现，使自定义函数能够表现得像真实 GPU instruction 一样。
 
 ## Building the Tool
 
@@ -192,6 +204,8 @@ The build process follows the same pattern as other NVBit tools:
 
 Launch your CUDA application with the tool preloaded:
 
+通过预加载该工具启动 CUDA application：
+
 ```bash
 env CUDA_INJECTION64_PATH=./tools/mov_replace/mov_replace.so ./test-apps/vectoradd/vectoradd
 ```
@@ -200,6 +214,8 @@ env CUDA_INJECTION64_PATH=./tools/mov_replace/mov_replace.so ./test-apps/vectora
 
 The tool supports these environment variables:
 
+该工具支持以下 environment variables：
+
 - `INSTR_BEGIN`/`INSTR_END`: Instruction range to instrument
 - `TOOL_VERBOSE`: Enable verbose output to see which instructions are being replaced
 
@@ -207,9 +223,13 @@ The tool supports these environment variables:
 
 Since this tool replaces instructions with functionally equivalent implementations, the application should produce identical results. To verify that the replacement is working, run with verbose output (set `TOOL_VERBOSE=1` to see which MOV instructions are being replaced), examine with `nvdisasm` (disassemble the original and instrumented versions of the kernel to see the difference), and compare results (run the application with and without the tool to ensure output is identical).
 
+由于该工具使用功能等价实现替换 instruction，application 理应产生相同结果。要验证替换是否生效，可启用 verbose output（设置 `TOOL_VERBOSE=1` 查看哪些 MOV instructions 被替换）、配合 `nvdisasm` 检查 kernel 的原始与 instrumented 版本差异，并比较启用与不启用工具时的输出是否一致。
+
 ## Understanding GPU Assembly (SASS)
 
 To work effectively with instruction replacement, it helps to understand NVIDIA's GPU assembly language (SASS). Some common MOV variations include:
+
+要高效进行 instruction replacement，理解 NVIDIA 的 GPU assembly language（SASS）会很有帮助。常见 MOV 变体包括：
 
 - **MOV**: Basic register-to-register move
 - **MOV32I**: Move 32-bit immediate to register
@@ -218,9 +238,13 @@ To work effectively with instruction replacement, it helps to understand NVIDIA'
 
 The `mov_replace` tool handles the most common variants, but could be extended to handle more specialized forms.
 
+`mov_replace` 已覆盖最常见变体，但可以扩展以支持更专门的形式。
+
 ## Other Replaceable Instructions
 
 The same technique can replace other SASS instructions:
+
+同样的技术也可用于替换其他 SASS instructions：
 
 ### Easy to Replace (Similar to MOV)
 - **ADD/SUB/MUL**: Arithmetic operations
@@ -262,18 +286,28 @@ __device__ void add_replace(int pred, int dst, int src1, int src2, ...) {
 
 Practical extensions: instruction tracing (log when/where instructions execute), fault injection (deliberately corrupt values to test resilience), value tracking (monitor specific register values), and custom operations (implement ops not in hardware).
 
+可行扩展包括：instruction tracing（记录 instruction 在何时何处执行）、fault injection（故意篡改数值以测试鲁棒性）、value tracking（监控特定 register 值）、custom operations（实现硬件中不存在的操作）。
+
 ## Advanced Applications
 
 Instruction replacement can be used for sophisticated applications: fault injection (deliberately introduce errors to test resilience), performance modeling (add delays to simulate different hardware), custom operations (implement operations not available in hardware), and security analysis (track information flow through registers).
+
+instruction replacement 可用于更高级应用：fault injection（主动引入错误以测试鲁棒性）、performance modeling（通过增加延迟模拟不同硬件）、custom operations（实现硬件不支持的操作）、security analysis（跟踪信息在 registers 中的流动）。
 
 ## Performance Considerations
 
 Replacing instructions with function calls has significant overhead: function call overhead (each replaced instruction requires state saving/restoring), register access cost (register reads/writes via intrinsics are slower than native instructions), and execution divergence (custom handling of predicates may cause additional warp divergence). This approach is primarily for analysis, debugging, or research rather than production use.
 
+将 instruction 替换为 function call 会带来显著 overhead：function call overhead（每次替换都要保存/恢复状态）、register access cost（通过 intrinsics 读写寄存器比原生 instruction 更慢）、execution divergence（自定义 predicate 处理可能增加 warp divergence）。因此该方法主要用于 analysis、debugging、research，而非 production。
+
 ## Understanding NVBit's Capabilities
 
 This tool demonstrates several key NVBit capabilities: instruction removal (`nvbit_remove_orig` allows removing original instructions), register access (special intrinsics enable reading and writing registers), operand analysis (NVBit's API provides detailed information about instruction operands), and constant values (`nvbit_add_call_arg_cbank_val` allows accessing constant memory values). These capabilities make NVBit a powerful platform for GPU code manipulation and analysis.
 
+该工具展示了若干关键 NVBit 能力：instruction removal（`nvbit_remove_orig` 可移除原始指令）、register access（专用 intrinsics 支持读写寄存器）、operand analysis（NVBit API 提供详细 operand 信息）、constant values（`nvbit_add_call_arg_cbank_val` 可访问 constant memory 值）。这些能力使 NVBit 成为强大的 GPU code manipulation 与 analysis 平台。
+
 ## Next Steps
 
 After understanding instruction replacement, consider using `opcode_hist` to identify other common instructions to replace, combining with `mem_trace` to add custom memory access handling, creating a tool that implements custom versions of compute operations, or exploring how instruction replacement affects performance. Instruction replacement provides the deepest level of control over GPU execution in the NVBit framework and opens up possibilities for sophisticated GPU code analysis and transformation.
+
+在理解 instruction replacement 后，你可以考虑用 `opcode_hist` 找出更多可替换的常见指令，结合 `mem_trace` 增加自定义 memory access 处理，创建实现自定义 compute operation 的工具，或研究 instruction replacement 对性能的影响。instruction replacement 提供了 NVBit framework 中对 GPU execution 的最深控制能力，也为复杂 GPU code analysis 与 transformation 打开了空间。

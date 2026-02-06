@@ -37,7 +37,11 @@ __global__ void kernel() {
 
 The `mem_printf2` tool provides a simplified printf-like functionality for GPU code. Traditional debugging methods like CPU-side printf or debuggers have limitations when working with GPU code: standard `printf` doesn't work in GPU code across all CUDA versions, CPU debuggers can't easily step through thousands of concurrent GPU threads, and adding instrumentation often requires modifying the original source code.
 
+`mem_printf2` 工具为 GPU code 提供了简化版的 printf-like 功能。传统调试方式（如 CPU-side printf 或 debugger）在处理 GPU code 时存在限制：标准 `printf` 在不同 CUDA 版本下并不总能用于 GPU code，CPU debugger 也难以逐步调试成千上万并发 GPU threads，而且添加 instrumentation 往往需要修改原始 source code。
+
 This tool addresses these issues by intercepting memory operations using NVBit, adding instrumentation to format and send custom messages back to the host, and processing these messages on the CPU side without modifying the original application.
+
+该工具通过使用 NVBit 拦截 memory operations、注入用于格式化并发送自定义消息到 host 的 instrumentation，并在 CPU 侧处理这些消息，从而在不修改原始 application 的前提下解决这些问题。
 
 ## Code Structure
 
@@ -59,7 +63,13 @@ The channel has two components:
 - `ChannelDev`: A device-side interface accessible from GPU code
 - `ChannelHost`: A host-side interface that receives messages
 
+该 channel 包含两个组件：
+- `ChannelDev`：可由 GPU code 访问的 device-side interface
+- `ChannelHost`：接收消息的 host-side interface
+
 A dedicated host thread continuously polls this channel for new messages.
+
+一个专用 host thread 会持续轮询该 channel 以获取新消息。
 
 ## How It Works: Host Side (mem_trace.cu)
 
@@ -85,6 +95,8 @@ void init_context_state(CUcontext ctx) {
 ```
 
 When a CUDA context is created, we create a device channel in CUDA managed memory, initialize a host channel with a callback function, and start a receiver thread that processes messages.
+
+当 CUDA context 创建时，我们会在 CUDA managed memory 中创建 device channel，使用 callback function 初始化 host channel，并启动一个处理消息的 receiver thread。
 
 ### 2. Instrumentation Logic
 
@@ -130,6 +142,8 @@ void instrument_function_if_needed(CUcontext ctx, CUfunction func) {
 
 The key aspects of instrumentation: we filter for memory instructions, insert a call to `instrument_mem` for each memory instruction, and pass several arguments (the instruction's predicate, the opcode ID, the memory address, the grid launch ID, and a pointer to the communication channel).
 
+instrumentation 的关键点是：筛选 memory instructions，为每条 memory instruction 插入对 `instrument_mem` 的调用，并传递多个参数（instruction 的 predicate、opcode ID、memory address、grid launch ID，以及 communication channel 的指针）。
+
 ### 3. Receiver Thread
 
 ```cpp
@@ -158,6 +172,8 @@ void* recv_thread_fun(void* args) {
 
 The receiver thread continuously polls the channel for new data and simply prints the message when data is received. Unlike more complex tools, it doesn't need to parse a specific data structure.
 
+receiver thread 会持续轮询 channel 获取新数据，并在收到数据时直接打印消息。与更复杂的工具不同，它不需要解析特定数据结构。
+
 ## How It Works: Device Side (inject_funcs.cu)
 
 The device-side code formats and sends messages:
@@ -185,6 +201,8 @@ extern "C" __device__ __noinline__ void instrument_mem(int pred, int opcode_id,
 
 Key aspects of the device function: we check if the thread is predicated (should execute), create a simple message (which could be customized), and push the message to the channel for transmission to the host.
 
+该 device function 的关键点是：先检查 thread 是否被 predicated（即是否应执行），然后构造简单消息（可自定义），并将消息 push 到 channel 以传输到 host。
+
 ## Building the Tool
 
 The build process follows the standard pattern for NVBit tools:
@@ -208,6 +226,8 @@ The build process follows the standard pattern for NVBit tools:
 
 Launch your CUDA application with the tool preloaded:
 
+通过预加载该工具来启动 CUDA application：
+
 ```bash
 env CUDA_INJECTION64_PATH=./tools/mem_printf2/mem_printf2.so ./test-apps/vectoradd/vectoradd
 ```
@@ -215,6 +235,8 @@ env CUDA_INJECTION64_PATH=./tools/mem_printf2/mem_printf2.so ./test-apps/vectora
 ## Sample Output
 
 The output is simply the messages pushed from the GPU:
+
+输出内容就是从 GPU push 过来的消息：
 
 ```
 PRINTF2: Memory address 0x7f1234567890 accessed by thread (0,0,5)
@@ -226,22 +248,34 @@ PRINTF2: Entering branch at block (2,1,0)
 
 While the example shows a simple fixed message, you can extend it for powerful debugging. Implement a GPU-side formatting function to include thread and block indices, memory addresses and values, variable values and state information, and execution paths and conditional branches. Modify the host-side code to only instrument specific functions or kernels, particular regions of interest, or instructions matching certain patterns. Add conditions in the device function to only print messages when specific values are encountered, errors or boundary conditions occur, or execution reaches particular code paths.
 
+虽然示例只展示了固定消息，但你可以将其扩展为更强大的 debugging 工具。可以实现 GPU-side formatting function，输出 thread/block 索引、memory 地址和值、变量值与状态信息、执行路径与条件分支；也可以修改 host-side code，仅对特定 functions 或 kernels、特定关注区域、或匹配特定模式的 instructions 进行 instrumentation；还可在 device function 中增加条件，仅在出现特定数值、错误/边界条件或到达特定代码路径时打印消息。
+
 ## Applications
 
 This simple printf-like functionality has numerous applications: debugging complex kernels (print internal state at key points), algorithm verification (trace execution paths and intermediate results), performance analysis (track memory access patterns and execution flow), and error detection (identify when and where invalid values appear).
+
+这种简单的 printf-like 功能有很多应用场景：调试复杂 kernels（在关键点打印内部状态）、算法验证（跟踪执行路径和中间结果）、性能分析（追踪 memory access pattern 与执行流程）以及错误检测（定位无效值出现的时间与位置）。
 
 ## Advantages Over Traditional Methods
 
 Compared to other debugging approaches, this tool offers several advantages: non-invasive (doesn't require modifying application source code), selective (can be applied to specific instructions), low overhead (minimal impact when not actively printing), and thread-specific (can identify which thread generated each message).
 
+与其他 debugging 方法相比，该工具有多个优势：non-invasive（不需要修改 application source code）、selective（可针对特定 instructions 应用）、low overhead（在不主动打印时影响较小）、thread-specific（可识别每条消息由哪个 thread 产生）。
+
 ## Performance Considerations
 
 While useful for debugging, consider these performance implications: channel congestion (too many messages can overflow the channel), execution overhead (each instrumented instruction takes longer), and memory overhead (large messages consume more bandwidth). For optimal use, be selective about which instructions trigger messages, keep messages concise, and consider filtering messages on the device side.
+
+尽管它对 debugging 很有用，但需要考虑性能影响：channel congestion（消息过多可能导致 channel 溢出）、execution overhead（每条被 instrumented 的 instruction 执行更慢）以及 memory overhead（大消息消耗更多带宽）。为了更优使用，建议选择性触发消息、保持消息简洁，并考虑在 device side 先做过滤。
 
 ## Building Your Own Printf Tool
 
 You can customize this tool for your specific needs: custom data structures (send structured data instead of text), advanced filtering (only report interesting events), integration with analysis (process messages for automatic analysis), and pattern detection (look for specific sequences of events).
 
+你可以按自身需求定制该工具：custom data structures（发送结构化数据而非纯文本）、advanced filtering（仅上报关键事件）、integration with analysis（处理消息以便自动分析）、pattern detection（识别特定事件序列）。
+
 ## Next Steps
 
 After mastering basic GPU-to-CPU communication with `mem_printf2`, consider implementing a more sophisticated printf with formatting support, creating a conditional debugging system that triggers on specific events, building a hybrid analysis tool that combines printf with other instrumentation, or developing a real-time visualization of GPU execution based on the messages. The ability to send messages from GPU to CPU opens up numerous possibilities for understanding and debugging GPU code that would otherwise be difficult to inspect.
+
+在掌握 `mem_printf2` 的基础 GPU-to-CPU communication 后，你可以考虑实现支持 formatting 的更完整 printf、构建基于特定事件触发的 conditional debugging system、开发将 printf 与其他 instrumentation 结合的 hybrid analysis 工具，或基于消息流实现 GPU execution 的实时可视化。GPU 到 CPU 的消息传输能力为理解和调试原本难以观察的 GPU code 打开了很多可能性。
